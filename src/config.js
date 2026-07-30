@@ -2,9 +2,7 @@
 // Copyright (c) 2026 A1batr055 - https://github.com/A1batr055/Drivesoid
 'use strict';
 const fs   = require('fs');
-const path = require('path');
-
-const CONFIG_PATH = path.join(__dirname, '../drives.config.json');
+const { CONFIG_PATH } = require('./paths');
 
 let _config = null;
 

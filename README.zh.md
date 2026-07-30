@@ -36,6 +36,36 @@ npm start
 - Python 3（Claude Code hook 需要）
 - 任意兼容 OpenAI 格式的 API Key（推荐 DeepSeek，价格低、速度快）
 
+### 私有容器 / Zeabur sidecar
+
+容器部署时可通过环境变量完成首次配置，不需要把初始化表单暴露到公网：
+
+```env
+DRIVESOID_HOST=0.0.0.0
+DRIVESOID_PERSONA_NAME=Aria
+DRIVESOID_USER_NAME=Alex
+DRIVESOID_RELATION=romantic
+DRIVESOID_TIMEZONE_OFFSET_HOURS=8
+DRIVESOID_CLASSIFIER_ENDPOINT=https://api.deepseek.com
+DRIVESOID_CLASSIFIER_MODEL=deepseek-v4-flash
+DRIVES_API_KEY=sk-...
+DRIVESOID_INTERNAL_TOKEN=请替换为足够长的随机密钥
+DRIVESOID_CONFIG_PATH=/app/data/drives.config.json
+DRIVES_DATA_DIR=/app/data
+```
+
+请把持久卷挂载到 `/app/data`，并让服务只留在私有网络，不绑定公网域名。
+平台提供 `PORT` 时会自动使用。`/health` 不鉴权，供平台检查健康状态；远程
+访问 `/api/drives/*`、`/api/dashboard/config` 和 `/internal/drives/*`
+时必须携带：
+
+```http
+Authorization: Bearer <DRIVESOID_INTERNAL_TOKEN>
+```
+
+本机回环调用仍不需要密钥。如果监听地址不是回环地址、环境变量配置又不完整，
+Drivesoid 会直接退出，不会意外把初始化页面暴露出去。
+
 ## 分类标签
 
 每条用户消息会被分类为以下标签之一，驱动对应维度的变化：
