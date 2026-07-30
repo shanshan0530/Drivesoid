@@ -58,6 +58,39 @@ Set your API key in `.env`:
 DRIVES_API_KEY=sk-...
 ```
 
+### Private container / Zeabur sidecar
+
+For a private container service, configure it without exposing the interactive
+setup page:
+
+```env
+DRIVESOID_HOST=0.0.0.0
+DRIVESOID_PERSONA_NAME=Aria
+DRIVESOID_USER_NAME=Alex
+DRIVESOID_RELATION=romantic
+DRIVESOID_TIMEZONE_OFFSET_HOURS=8
+DRIVESOID_CLASSIFIER_ENDPOINT=https://api.deepseek.com
+DRIVESOID_CLASSIFIER_MODEL=deepseek-v4-flash
+DRIVES_API_KEY=sk-...
+DRIVESOID_INTERNAL_TOKEN=replace-with-a-long-random-secret
+DRIVESOID_CONFIG_PATH=/app/data/drives.config.json
+DRIVES_DATA_DIR=/app/data
+```
+
+Mount a persistent volume at `/app/data` and keep the service on a private
+network without a public domain. `PORT` is honored automatically when the
+platform provides it. `/health` stays unauthenticated for platform health
+checks; remote calls to `/api/drives/*`, `/api/dashboard/config`, and
+`/internal/drives/*` require:
+
+```http
+Authorization: Bearer <DRIVESOID_INTERNAL_TOKEN>
+```
+
+Loopback callers remain compatible without a token. If `DRIVESOID_HOST` is
+non-loopback and bootstrap configuration is incomplete, Drivesoid exits
+instead of exposing the setup form.
+
 ## API
 
 | Endpoint | Method | Description |

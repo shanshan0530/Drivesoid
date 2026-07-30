@@ -1,24 +1,21 @@
 // SPDX-License-Identifier: CC-BY-NC-SA-4.0
 // Copyright (c) 2026 A1batr055 - https://github.com/A1batr055/Drivesoid
 'use strict';
-require('dotenv').config({ path: require('path').join(__dirname, '../.env') });
+const { CONFIG_PATH, ENV_PATH } = require('./paths');
+require('dotenv').config({ path: ENV_PATH });
 const express = require('express');
 const fs      = require('fs');
-const path    = require('path');
+const { ensureBootstrapConfig } = require('./bootstrap');
+const {
+  createPrivateAccessMiddleware,
+  isLoopbackHost,
+} = require('./network');
 
 const app  = express();
 app.use(express.json());
 
-const ROOT        = path.join(__dirname, '..');
-const CONFIG_PATH = path.join(ROOT, 'drives.config.json');
-const ENV_PATH    = path.join(ROOT, '.env');
 const SETUP_PORT  = parseInt(process.env.DRIVESOID_SETUP_PORT || '24601', 10);
-
-function loopbackOnly(req, res, next) {
-  const addr = req.socket.remoteAddress;
-  if (addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1') return next();
-  res.status(403).json({ error: 'loopback only' });
-}
+const HOST        = process.env.DRIVESOID_HOST || '127.0.0.1';
 
 function needsSetup() {
   if (!fs.existsSync(CONFIG_PATH)) return true;
@@ -30,6 +27,25 @@ function needsSetup() {
   const key = process.env[keyEnv] || '';
   return !key || key === 'your_api_key_here';
 }
+
+try {
+  if (ensureBootstrapConfig(CONFIG_PATH)) {
+    console.log(`[drives] Bootstrapped config at ${CONFIG_PATH}`);
+  }
+} catch (error) {
+  console.error(`[drives] Invalid environment bootstrap: ${error.message}`);
+  process.exit(1);
+}
+
+const setupRequired = needsSetup();
+app.get('/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    ready: !setupRequired,
+    mode: setupRequired ? 'setup' : 'service',
+    version: require('../package.json').version,
+  });
+});
 
 const SETUP_HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -247,7 +263,14 @@ document.getElementById('form').addEventListener('submit', async e => {
 </body>
 </html>`;
 
-if (needsSetup()) {
+if (setupRequired) {
+  if (!isLoopbackHost(HOST)) {
+    console.error(
+      '[drives] Refusing to expose setup mode on a non-loopback host. ' +
+      'Set DRIVESOID_PERSONA_NAME, DRIVESOID_USER_NAME, and DRIVES_API_KEY.',
+    );
+    process.exit(1);
+  }
   app.get('/setup', (req, res) => res.send(SETUP_HTML));
   app.post('/setup', (req, res) => {
     const { ai_name, user_name, relation, timezone, api_key, api_url, api_model } = req.body || {};
@@ -279,8 +302,8 @@ if (needsSetup()) {
   });
   app.get('*', (req, res) => res.redirect('/setup'));
 
-  const setupServer = app.listen(SETUP_PORT, '127.0.0.1', () => {
-    console.log(`[drives] First-time setup — open http://127.0.0.1:${SETUP_PORT}/setup`);
+  const setupServer = app.listen(SETUP_PORT, HOST, () => {
+    console.log(`[drives] First-time setup — open http://${HOST}:${SETUP_PORT}/setup`);
   });
   setupServer.on('error', e => {
     if (e.code === 'EADDRINUSE') {
@@ -294,7 +317,11 @@ if (needsSetup()) {
 } else {
   const drives = require('./index');
   const config  = require('./config').load();
-  const PORT    = config.server?.port || 24601;
+  const PORT    = parseInt(
+    process.env.PORT || process.env.DRIVESOID_PORT || config.server?.port || '24601',
+    10,
+  );
+  const privateAccess = createPrivateAccessMiddleware();
 
   // Default dimension values (mirrors worker.js defaults)
   const DIM_DEFAULTS = {
@@ -695,9 +722,11 @@ setInterval(loadStatus, 15000);
 </body>
 </html>`;
 
-  app.get('/api/drives/status', (req, res) => { res.json(drives.getStatus()); });
+  app.get('/api/drives/status', privateAccess, (req, res) => {
+    res.json(drives.getStatus());
+  });
 
-  app.get('/api/drives/context', (req, res) => {
+  app.get('/api/drives/context', privateAccess, (req, res) => {
     const status = drives.getStatus();
     if (!status?.display || status.stale) return res.status(503).send('');
     const d = status.display;
@@ -720,7 +749,7 @@ setInterval(loadStatus, 15000);
   app.get('/', (req, res) => res.redirect('/dashboard'));
   app.get('/dashboard', (req, res) => res.send(DASHBOARD_HTML));
 
-  app.get('/api/dashboard/config', loopbackOnly, (req, res) => {
+  app.get('/api/dashboard/config', privateAccess, (req, res) => {
     try {
       const raw = fs.readFileSync(CONFIG_PATH, 'utf8');
       const cfg = JSON.parse(raw);
@@ -731,7 +760,7 @@ setInterval(loadStatus, 15000);
     }
   });
 
-  app.post('/api/dashboard/config', loopbackOnly, (req, res) => {
+  app.post('/api/dashboard/config', privateAccess, (req, res) => {
     try {
       const raw = fs.readFileSync(CONFIG_PATH, 'utf8');
       const existing = JSON.parse(raw);
@@ -768,7 +797,7 @@ setInterval(loadStatus, 15000);
     }
   });
 
-  app.post('/internal/drives/session-start', loopbackOnly, async (req, res) => {
+  app.post('/internal/drives/session-start', privateAccess, async (req, res) => {
     try {
       await drives.handleSessionStart();
       res.json({ ok: true });
@@ -777,7 +806,7 @@ setInterval(loadStatus, 15000);
     }
   });
 
-  app.post('/internal/drives/event', loopbackOnly, async (req, res) => {
+  app.post('/internal/drives/event', privateAccess, async (req, res) => {
     const { type, payload } = req.body || {};
     if (!type) return res.status(400).json({ error: 'type required' });
     try {
@@ -788,7 +817,7 @@ setInterval(loadStatus, 15000);
     }
   });
 
-  app.post('/internal/drives/sleep', loopbackOnly, async (req, res) => {
+  app.post('/internal/drives/sleep', privateAccess, async (req, res) => {
     const { type } = req.body || {};
     const SLEEP_TYPES = new Set(['sleep_start', 'sleep_end', 'sleep_interrupt']);
     if (!SLEEP_TYPES.has(type)) {
@@ -803,9 +832,9 @@ setInterval(loadStatus, 15000);
   });
 
   drives.start();
-  app.listen(PORT, '127.0.0.1', () => {
-    console.log(`[drives] Drivesoid listening on port ${PORT}`);
+  app.listen(PORT, HOST, () => {
+    console.log(`[drives] Drivesoid listening on ${HOST}:${PORT}`);
     console.log(`[drives] Persona: ${config.persona.name} / User: ${config.user.name}`);
-    console.log(`[drives] Dashboard: http://127.0.0.1:${PORT}/dashboard`);
+    console.log(`[drives] Dashboard: http://${HOST}:${PORT}/dashboard`);
   });
 }
