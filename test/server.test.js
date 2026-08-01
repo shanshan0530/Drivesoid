@@ -86,5 +86,18 @@ test('environment bootstrap starts a ready service with a safe health response',
     mode: 'service',
     version: '2.1.0',
   });
+  const status = await getJson(port, '/api/drives/status');
+  assert.equal(status.statusCode, 200);
+  assert.deepEqual(status.body.classifier_quality, {
+    attempts: 0,
+    successes: 0,
+    failures: 0,
+    success_rate: null,
+    errors_by_type: {},
+    recent_errors: [],
+    last_success_at: null,
+    last_error_at: null,
+    automatic_retries: 0,
+  });
   assert.equal(fs.existsSync(path.join(directory, 'drives.config.json')), true);
 });

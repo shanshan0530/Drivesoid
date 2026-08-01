@@ -5,6 +5,7 @@
 const worker      = require('./worker');
 const { readState }    = require('./state');
 const { appendEvent }  = require('./events');
+const { classifierQualityStatus } = require('./classifier-quality');
 
 const SNAPSHOT_MAX_AGE_MS = 5 * 60_000;
 
@@ -55,7 +56,7 @@ function getStatus() {
       const pool    = dims.filter(k => k !== 'lust').some(k => posPool.includes(k)) ? 'positive' : 'negative';
       whim = { active: true, pool, dims, expires_at: state.active_whim.expires_at };
     }
-    return { snapshot_at: state.snapshot_at, snapshot_age_ms, stale, error: stale, base: state.base, mood: state.mood ?? null, display: d, prev: state.prev_display || null, groups, whim, sleep: state.sleep || null, frustration: state.frustration ?? 0, pending_count: (state.lust_intention_pending ?? []).length, rejection_streak: state.rejection_streak ?? 0, last_intention_added_at: state.last_intention_added_at ?? null };
+    return { snapshot_at: state.snapshot_at, snapshot_age_ms, stale, error: stale, base: state.base, mood: state.mood ?? null, display: d, prev: state.prev_display || null, groups, whim, sleep: state.sleep || null, frustration: state.frustration ?? 0, pending_count: (state.lust_intention_pending ?? []).length, rejection_streak: state.rejection_streak ?? 0, last_intention_added_at: state.last_intention_added_at ?? null, classifier_quality: classifierQualityStatus(state) };
   } catch {
     return { error: true, stale: true, snapshot_age_ms: null };
   }
