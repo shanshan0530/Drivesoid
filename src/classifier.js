@@ -62,9 +62,11 @@ Rules:
 - Mentions of death, suicide, major accidents, or life threats prefer fear_death, even when vulnerability or stress is also expressed
 - vulnerable is for fragility, hurt, or insecurity; when the core meaning is death, danger, or fear, choose the matching fear_* label`;
 
-function createError(message, transient) {
+function createError(message, transient, code, details = {}) {
   const error     = new Error(message);
   error.transient = transient;
+  error.code      = code;
+  Object.assign(error, details);
   return error;
 }
 
@@ -73,19 +75,48 @@ function parseResponseBody(body) {
   try {
     response = JSON.parse(body);
   } catch {
-    throw createError('Classifier response was not valid JSON', false);
+    throw createError(
+      'Classifier API response was not valid JSON',
+      false,
+      'response_json_invalid',
+    );
   }
 
-  const content = response?.choices?.[0]?.message?.content;
+  const choice = response?.choices?.[0];
+  if (choice?.finish_reason === 'length') {
+    throw createError(
+      'Classifier output was truncated',
+      false,
+      'output_truncated',
+      { finish_reason: 'length' },
+    );
+  }
+
+  const content = choice?.message?.content;
   if (typeof content !== 'string') {
-    throw createError('Classifier response did not include message content', false);
+    throw createError(
+      'Classifier response did not include message content',
+      false,
+      'content_missing',
+    );
+  }
+
+  const cleaned = content
+    .replace(/^```(?:json)?\s*\n?/, '')
+    .replace(/\n?```\s*$/, '')
+    .trim();
+  if (!cleaned) {
+    throw createError('Classifier output was empty', false, 'output_empty');
   }
 
   try {
-    const cleaned = content.replace(/^```(?:json)?\s*\n?/, '').replace(/\n?```\s*$/, '').trim();
     return JSON.parse(cleaned);
   } catch {
-    throw createError('Classifier output was not valid JSON', false);
+    throw createError(
+      'Classifier output was not valid JSON',
+      false,
+      'output_json_invalid',
+    );
   }
 }
 
@@ -93,11 +124,19 @@ function validateClassification(result) {
   const { label, confidence } = result || {};
 
   if (!VALID_LABELS.has(label)) {
-    throw createError(`Classifier returned invalid label: ${label}`, false);
+    throw createError(
+      `Classifier returned invalid label: ${label}`,
+      false,
+      'invalid_label',
+    );
   }
 
   if (typeof confidence !== 'number' || Number.isNaN(confidence) || confidence < 0 || confidence > 1) {
-    throw createError(`Classifier returned invalid confidence: ${confidence}`, false);
+    throw createError(
+      `Classifier returned invalid confidence: ${confidence}`,
+      false,
+      'invalid_confidence',
+    );
   }
 
   return { label, confidence };
@@ -122,13 +161,14 @@ function buildUserMessage(text, context) {
 async function classifyMessage(text, context = []) {
   const apiKey = process.env[API_KEY_ENV];
   if (!apiKey) {
-    throw createError(`${API_KEY_ENV} is not set`, false);
+    throw createError(`${API_KEY_ENV} is not set`, false, 'api_key_missing');
   }
 
   const body = JSON.stringify({
     model:           MODEL,
     temperature:     0,
     max_tokens:      500,
+    thinking:        { type: 'disabled' },
     response_format: { type: 'json_object' },
     messages: [
       { role: 'system', content: SYSTEM_PROMPT },
@@ -154,7 +194,12 @@ async function classifyMessage(text, context = []) {
         res.on('end', () => {
           const statusCode = res.statusCode || 0;
           if (statusCode !== 200) {
-            reject(createError(`Classifier API returned HTTP ${statusCode}: ${responseBody}`, statusCode >= 500));
+            reject(createError(
+              `Classifier API returned HTTP ${statusCode}`,
+              statusCode >= 500,
+              `http_${statusCode || 'unknown'}`,
+              { status_code: statusCode },
+            ));
             return;
           }
           try {
@@ -167,11 +212,16 @@ async function classifyMessage(text, context = []) {
     );
 
     req.setTimeout(REQUEST_TIMEOUT_MS, () => {
-      req.destroy(createError('Classifier API request timed out', true));
+      req.destroy(createError(
+        'Classifier API request timed out',
+        true,
+        'request_timeout',
+      ));
     });
 
     req.on('error', (e) => {
       if (typeof e.transient !== 'boolean') e.transient = true;
+      if (!e.code || String(e.code).startsWith('E')) e.code = 'network_error';
       reject(e);
     });
 
@@ -180,4 +230,7 @@ async function classifyMessage(text, context = []) {
   });
 }
 
-module.exports = { classifyMessage };
+module.exports = {
+  classifyMessage,
+  _test: { parseResponseBody, validateClassification },
+};

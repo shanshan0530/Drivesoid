@@ -6,6 +6,10 @@ const path   = require('path');
 const crypto = require('crypto');
 const { readState, writeState }   = require('./state');
 const { classifyMessage }         = require('./classifier');
+const {
+  recordClassifierFailure,
+  recordClassifierSuccess,
+} = require('./classifier-quality');
 const { pruneEvents }             = require('./events');
 const { DATA_DIR }                = require('./paths');
 const _cfg = require('./config').load();
@@ -577,6 +581,7 @@ async function processEvents(state, now_ts) {
         if (ev.payload?.text) {
           try {
             const { label, confidence } = await classifyMessage(ev.payload.text, ev.payload.context || []);
+            recordClassifierSuccess(state, ev.timestamp);
             log.classifier.push({ label, confidence: +confidence.toFixed(3) });
             const raw    = LABEL_DELTAS[label] || {};
             const scaled = {};
@@ -606,7 +611,11 @@ async function processEvents(state, now_ts) {
             if (!state._recent_labels) state._recent_labels = [];
             state._recent_labels = [{ label, ts: ev.timestamp }, ...state._recent_labels].slice(0, RECENT_LABEL_KEEP);
           } catch (e) {
-            log.classifier.push({ error: e.message });
+            recordClassifierFailure(state, e, ev.timestamp);
+            log.classifier.push({
+              error: e.message,
+              error_type: e.code || 'unknown_error',
+            });
           }
         }
         break;
